@@ -2063,14 +2063,40 @@ async function ytGo(){if(YT.busy)return;if(!ytAllowed())return;
   }catch(e){YT.busy='';YT.prog=0;YT.left=null;render();toast('⚠ '+(e.message||e))}}
 
 /* upload a video file to the AI (fast, resumable) → {uri,name,mime}. Used by Analyse and Reels. */
+/* ---- straight to Google: the upload link needs no key, so the phone sends big pieces directly (full speed).
+   If this phone/network can't (first piece fails), the old relay through the server takes over from where Google is. ---- */
+function ytXhrPiece(url,blob,off,fin,onp){return new Promise(function(ok,no){var x=new XMLHttpRequest();x.open('POST',url,true);
+  x.setRequestHeader('X-Goog-Upload-Offset',String(off));x.setRequestHeader('X-Goog-Upload-Command',fin?'upload, finalize':'upload');x.timeout=240000;
+  x.upload.onprogress=function(e){if(e.lengthComputable)onp(e.loaded)};
+  x.onload=function(){if(x.status>=200&&x.status<300)ok(x.responseText||'');else{var e=new Error('Google '+x.status);e.http=x.status;no(e)}};
+  x.onerror=function(){var e=new Error('network');e.net=1;no(e)};x.ontimeout=function(){var e=new Error('timeout');e.net=1;no(e)};x.send(blob)})}
+function ytDirectOk(){try{var n=+localStorage.getItem('jit_up_direct_no')||0;return Date.now()-n>86400000}catch(e){return true}}
+async function ytUpDirect(f,st){var pb=st.chunk||8388608,size=Math.max(pb,Math.floor(67108864/pb)*pb),off=0,t0=Date.now(),errs=0,sent=0;
+  var show=function(at){var sp=(at-0)/Math.max(0.5,(Date.now()-t0)/1000);ytStage(t('ytS_up')+' '+(at/f.size*100).toFixed(at/f.size<0.1?1:0)+'% · '+mb(at)+' / '+mb(f.size)+(at>pb?' · '+mb(sp)+'/s':'')+' · ⚡ direct',0.05+0.6*at/f.size)};
+  show(0);
+  while(off<f.size){var e2=Math.min(f.size,off+size),fin=e2>=f.size;
+    try{var txt=await ytXhrPiece(st.url,f.slice(off,e2),off,fin,function(l){show(off+l)});sent++;off=e2;show(off);
+      if(fin){var j={};try{j=JSON.parse(txt)}catch(e){}var fl=j.file||{};if(fl.name)return {info:{name:fl.name,uri:fl.uri,mime:fl.mimeType,state:fl.state}};
+        var q0=null;try{q0=await ytCall('query',{},{'x-up-url':st.url})}catch(e){}if(q0&&q0.file&&q0.file.name)return {info:q0.file};throw new Error(t('ytUpFail'))}}
+    catch(e){if(e.message===t('ytUpFail'))throw e;
+      /* first piece never got through: this phone/network can't talk to Google directly → relay */
+      if(!sent&&e.net){try{localStorage.setItem('jit_up_direct_no',String(Date.now()))}catch(_){}}
+      var q=null;try{q=await ytCall('query',{},{'x-up-url':st.url})}catch(_){}
+      if(q&&q.status==='final'&&q.file&&q.file.name)return {info:q.file};
+      var at=q&&q.received>=0&&q.received<=f.size&&q.received%pb===0?q.received:off;
+      if(!sent&&e.net)return {from:at};
+      if(++errs>3)return {from:at};
+      off=at;size=Math.max(pb,Math.floor(size/2/pb)*pb);await ytSleep(1200*errs)}}
+  return {from:off}}
 async function ytUploadFile(f){
   ytStage(t('ytS_up')+' 0%',0.01);
-  var st=await ytCall('start',{size:f.size,mime:f.type||'video/mp4',name:f.name});
+  var st=await ytCall('start',{size:f.size,mime:f.type||'video/mp4',name:f.name}),from=0;
+  if(ytDirectOk()&&!window.__noDirect){var dr=await ytUpDirect(f,st);if(dr.info)return await ytUpWait(dr.info);from=dr.from||0}
   /* Fast upload:
      • pieces grow 8 → 16 → 32 MB (fewer waits between pieces); if a big piece fails, back to 8 MB
      • after the first piece we ask Google how much it has: if it answers correctly, 4 pieces go at the same time
      • anything stalls → one piece at a time (always works), continuing from what Google already has */
-  var pb=st.chunk||8388608,size=pb,maxSz=pb*4,info=null,next=0,done=0,hi=0,rounds=0,failed=null,t0=Date.now(),W=1,probed=false,lastErr='',
+  var pb=st.chunk||8388608,size=pb,maxSz=pb*4,info=null,next=from,done=from,hi=from,rounds=0,failed=null,t0=Date.now(),W=1,probed=false,lastErr='',
       PMS=window.__pieceMs||150000,PMS4=window.__pieceMs4||60000;
   var show=function(){var sp=done/Math.max(1,(Date.now()-t0)/1000);
     ytStage(t('ytS_up')+' '+(done/f.size*100).toFixed(done/f.size<0.1?1:0)+'% · '+mb(done)+' / '+mb(f.size)+(done>=pb?' · '+mb(sp)+'/s':'')+' · '+(W>1?'⚡×'+W:'×1')+' · '+mb(size)+(lastErr?' · ⚠ '+lastErr.slice(0,80):''),0.05+0.6*done/f.size)};
@@ -2097,6 +2123,8 @@ async function ytUploadFile(f){
     if(qy&&qy.received>=0&&qy.received<=f.size&&qy.received%pb===0&&qy.received>=hi)at=qy.received;
     next=at;done=at;failed=null;show()}
   if(!info||!info.uri)throw new Error(t('ytUpFail'));
+  return await ytUpWait(info)}
+async function ytUpWait(info){if(!info||!info.uri)throw new Error(t('ytUpFail'));
   var waited=0,unk=0;while(info.state!=='ACTIVE'){ytStage(t('ytS_proc')+' '+waited+'s',0.68);await ytSleep(4000);waited+=4;var s=await ytCall('state',{name:info.name});info.state=s.state;if(s.state==='FAILED')throw new Error(t('ytUpFail'));if(s.state==='UNKNOWN'&&++unk>=4)throw new Error(t('ytUpFail')+(s.error?' ('+s.error+')':''));if(waited>900)throw new Error(t('ytTimeout'))}
   return info}
 
