@@ -2700,7 +2700,8 @@ async function ytRlPostApp(i){var R=YT.rl,m=R.made[i],u=R.up&&R.up[i];if(!m||!u)
 
 /* ---- Instagram + Facebook (Meta). Login with the Facebook SDK; the reel is posted to the chosen Page and its linked
    Instagram professional account. Instagram/Facebook fetch the reel from a short-lived link the server makes (deleted after). ---- */
-var META_V='v26.0',META_SCOPE='pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish,instagram_manage_insights,read_insights,business_management';
+var META_V='v26.0',/* only what posting needs: extra stats permissions are refused by apps that have not added them (views/reach then simply stay hidden) */
+META_SCOPE='pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish,business_management';
 function ytMetaOn(){return /^\d{5,25}$/.test(String(cfg('metaAppId','')||'').trim())}
 function ytMetaOk(){var M=YT.meta;return !!(M&&M.tok&&M.exp>Date.now())}
 function ytMetaPg(){var M=YT.meta;if(!M||!M.pages||!M.pages.length)return null;var id=M.page;try{id=id||localStorage.getItem('jit_meta_page')}catch(e){}
