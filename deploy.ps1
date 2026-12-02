@@ -35,7 +35,7 @@ $files = @(git diff --name-only $before HEAD)
 foreach ($f in @('yt-ai', 'notify')) {
   if ($All -or ($files -match "^supabase/functions/$f/")) {
     Write-Host "== Supabase function '$f' deploy ==" -ForegroundColor Cyan
-    npx -y supabase@latest functions deploy $f --project-ref $ref --use-api
+    npx -y supabase@latest functions deploy $f --remote=$ref --use-api --yes
     if ($LASTEXITCODE -ne 0) { Write-Host "X '$f' deploy hoyni. Prothombar ekbar chalao:  npx supabase login" -ForegroundColor Red }
     else { Write-Host "OK '$f' live." -ForegroundColor Green }
   }

@@ -1,0 +1,10 @@
+# never put these on GitHub
+NOTIFICATION-KEYS-SECRET.txt
+*SECRET*
+vapid.txt
+.env
+.env.*
+node_modules/
+supabase/.temp/
+supabase/.branches/
+.jit-reels-done.json

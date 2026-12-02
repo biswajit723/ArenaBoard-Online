@@ -1,0 +1,11 @@
+# Used by "npx supabase functions deploy" (deploy.bat).
+# verify_jwt must match what your Supabase dashboard shows for each function
+# (Edge Functions -> <name> -> Details -> "Enforce JWT verification").
+# If the dashboard shows it OFF, change true to false here BEFORE the first deploy.
+project_id = "ttzcdffcujamvaaizmmk"
+
+[functions.yt-ai]
+verify_jwt = true
+
+[functions.notify]
+verify_jwt = true
