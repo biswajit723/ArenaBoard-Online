@@ -1,0 +1,7 @@
+# not part of the website (Vercel skips these)
+supabase
+pc
+colab
+deploy.bat
+deploy.ps1
+README-BN.md

@@ -1,1 +1,9 @@
 node_modules
+NOTIFICATION-KEYS-SECRET.txt
+*SECRET*
+vapid.txt
+.env
+.env.*
+supabase/.temp/
+supabase/.branches/
+.jit-reels-done.json
