@@ -211,6 +211,19 @@ export function genCfg(model: string, short: boolean, think: boolean) {
   return g;
 }
 
+// long videos: look at fewer pictures per second (the sound is still heard in full) so the AI answers in time
+export function withFps(part: Record<string, unknown>, sec: number, frames: number): Record<string, unknown> {
+  if (!part.fileData || !(sec > frames)) return part;
+  const fps = Math.max(0.05, Math.min(1, Math.round((frames / sec) * 1000) / 1000));
+  return { ...part, videoMetadata: { ...((part.videoMetadata as Record<string, unknown>) || {}), fps } };
+}
+function noFps(part: Record<string, unknown>): Record<string, unknown> {
+  const vm = { ...((part.videoMetadata as Record<string, unknown>) || {}) };
+  delete vm.fps;
+  const p = { ...part };
+  if (Object.keys(vm).length) p.videoMetadata = vm; else delete p.videoMetadata;
+  return p;
+}
 async function gemini(part: Record<string, unknown>, prompt: string, short = false, signal?: AbortSignal, truth?: Truth, parse?: (txt: string) => any) {
   const key = env("GEMINI_API_KEY");
   if (!key) throw new Error("GEMINI_API_KEY secret is not set");
@@ -225,6 +238,8 @@ async function gemini(part: Record<string, unknown>, prompt: string, short = fal
       j = await r.json().catch(() => ({}));
       // an older model may not know the thinking setting: ask again without it
       if (!r.ok && think && r.status === 400 && /think/i.test(String(j.error?.message || ""))) { think = false; continue; }
+      // a model that does not take a lower picture rate: ask again with the normal rate
+      if (!r.ok && r.status === 400 && (part.videoMetadata as any)?.fps && /fps|video_?metadata|frame/i.test(String(j.error?.message || ""))) { part = noFps(part); continue; }
       // Google busy for a moment ("high demand", 503): wait a little and ask the same model once more
       if (!r.ok && isBusy(r.status, String(j.error?.message || "")) && ++tries <= BUSY_RETRIES) { retries++; await sleepFor(BUSY_WAIT_MS * tries, signal); continue; }
       break;
@@ -291,7 +306,7 @@ async function ytInfo(id: string): Promise<{ sec: number; title: string; tags: s
     return { sec: isoSec(v.contentDetails?.duration), title: String(v.snippet?.title || ""), tags: (v.snippet?.tags || []).map((t: any) => String(t)) };
   } catch { return null; }
 }
-export const TOO_LONG = "The AI needed more time than the free server allows (about 2 minutes). Choose ⚡ Fast, or try a shorter video. (This did not use your daily limit.)";
+export const TOO_LONG = "Google AI was too slow this time (it is often busy). Please try again in a few minutes, or choose ⚡ Fast. (This did not use your daily limit.)";
 export const NOT_WATCHED = "The AI could not open this video, so nothing was made up. Try again in a minute, or use Upload video. (This did not use your daily limit.)";
 // Gemini lists what it received: a real watch has VIDEO (or AUDIO) tokens, not only TEXT
 export function sawMedia(u: any): boolean {
@@ -376,7 +391,7 @@ export function mergeChecked(first: any, chk: any) {
 }
 
 // ---------- REELS: best 30/45/60 s moments of a video (long videos in parts, all parts at the same time) ----------
-export const PART_SEC = 1200, MAX_PARTS = 6;
+export const PART_SEC = 900, MAX_PARTS = 8, PART_FRAMES = 450, PARTS_PER_RUN = 2;
 export type Sub = { t: number; text: string };
 export type Box = { x: number; y: number; w: number; h: number };
 export type Clip = { s: number; e: number; hook: string; title: string; caption: string; why: string; score: number; subs: Sub[]; focus: { t: number; x: number }[]; cam: Box | null; cta: string; peaks: number[]; skip: { s: number; e: number }[] };
@@ -493,29 +508,63 @@ export function pickClips(all: Clip[], count: number): Clip[] {
   }
   return res.sort((a, b) => a.s - b.s);
 }
-async function runClips(auth: string, id: string, base: Record<string, unknown>, o: { len: number; count: number; lang: string; total: number; title: string; game: string; subLang?: string }, fileName: string) {
+type ClipOpts = { len: number; count: number; lang: string; total: number; title: string; game: string; subLang?: string };
+type ClipState = { job: string; i: number; base: Record<string, unknown>; o: ClipOpts; fileName: string; acc: Clip[]; okN: number; err: string; ts: number };
+// the hand-over to the next run is signed with a server-only secret, so nobody can start free AI runs with a made-up message
+async function chainSig(txt: string): Promise<string> {
+  const secret = (env("SUPABASE_SERVICE_ROLE_KEY") || env("GEMINI_API_KEY")) + "|clips-chain";
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sg = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(txt)));
+  return Array.from(sg, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+export async function signState(st: ClipState): Promise<{ s: string; sig: string }> { const s = JSON.stringify(st); return { s, sig: await chainSig(s) }; }
+export async function readState(b: any): Promise<ClipState | null> {
+  if (!b || typeof b.s !== "string" || typeof b.sig !== "string" || b.s.length > 400000) return null;
+  const want = await chainSig(b.s);
+  if (want.length !== b.sig.length) return null;
+  let diff = 0; for (let k = 0; k < want.length; k++) diff |= want.charCodeAt(k) ^ b.sig.charCodeAt(k);
+  if (diff) return null;
+  const st = JSON.parse(b.s) as ClipState;
+  return Date.now() - st.ts < 20 * 60000 ? st : null;   // a hand-over is only good for a few minutes
+}
+// one server run: watch up to PARTS_PER_RUN parts, then hand the rest to a fresh run (each run gets its own ~2 minutes)
+async function runClips(auth: string, st: ClipState) {
   const t0 = Date.now();
+  let handed = false;
   try {
-    const parts = splitParts(o.total);
-    const per = Math.min(5, Math.max(2, Math.ceil((o.count * 2) / parts.length)));   // ask each part for a few, keep the best overall
+    const parts = splitParts(st.o.total), now = parts.slice(st.i, st.i + PARTS_PER_RUN);
+    const per = Math.min(5, Math.max(2, Math.ceil((st.o.count * 2) / parts.length)));   // ask each part for a few, keep the best overall
     const deadline = AbortSignal.timeout(JOB_LIMIT_MS);
-    const got = await Promise.allSettled(parts.map((p, i) => {
-      const part = p.len > 0 && parts.length > 1 ? { ...base, videoMetadata: { startOffset: p.off + "s", endOffset: (p.off + p.len) + "s" } } : base;
-      return gemini(part, clipsPrompt({ ...o, count: per, part: i + 1, parts: parts.length, off: parts.length > 1 ? p.off : 0, plen: p.len }), o.len <= 60 && o.total > 0 && o.total <= 180, deadline, undefined,
-        (txt) => parseClips(txt, parts.length > 1 ? p.off : 0, parts.length > 1 ? p.len : 0, o.len, o.total));
+    const got = await Promise.allSettled(now.map((p, k) => {
+      const i = st.i + k;
+      let part = p.len > 0 && parts.length > 1 ? { ...st.base, videoMetadata: { startOffset: p.off + "s", endOffset: (p.off + p.len) + "s" } } : st.base;
+      part = withFps(part, p.len || st.o.total, PART_FRAMES);
+      return gemini(part, clipsPrompt({ ...st.o, count: per, part: i + 1, parts: parts.length, off: parts.length > 1 ? p.off : 0, plen: p.len }), st.o.len <= 60 && st.o.total > 0 && st.o.total <= 180, deadline, undefined,
+        (txt) => parseClips(txt, parts.length > 1 ? p.off : 0, parts.length > 1 ? p.len : 0, st.o.len, st.o.total));
     }));
-    const ok = got.filter((g) => g.status === "fulfilled") as PromiseFulfilledResult<any>[];
-    if (!ok.length) {
-      const why = String((got[0] as PromiseRejectedResult).reason?.message || "");
-      throw new Error(/abort|time/i.test(why) ? TOO_LONG : why || "AI error");
+    for (const g of got) {
+      if (g.status === "fulfilled") { st.acc.push(...(g.value.data as Clip[])); st.okN++; }
+      else if (!st.err) st.err = String((g as PromiseRejectedResult).reason?.message || "");
     }
-    const clips = pickClips(ok.flatMap((g) => g.value.data as Clip[]), o.count);
+    // keep the hand-over small: only the best few so far
+    st.acc = pickClips(st.acc, Math.max(st.o.count * 3, 8));
+    if (st.i + PARTS_PER_RUN < parts.length) {
+      const next = await signState({ ...st, i: st.i + PARTS_PER_RUN, ts: Date.now() });
+      const r = await fetch(`${env("SUPABASE_URL")}/functions/v1/yt-ai?a=clipsNext`, {
+        method: "POST", headers: { Authorization: auth, apikey: env("SUPABASE_ANON_KEY"), "Content-Type": "application/json" }, body: JSON.stringify(next),
+      });
+      if (!r.ok) throw new Error("Could not continue with the next part of the video (" + r.status + ")");
+      handed = true;
+      return;
+    }
+    if (!st.okN) throw new Error(/abort|time/i.test(st.err) ? TOO_LONG : st.err || "AI error");
+    const clips = pickClips(st.acc, st.o.count);
     if (!clips.length) throw new Error("The AI did not find a good moment for a reel in this video.");
-    await sbRpc(auth, "yt_finish", { p_id: id, p_ok: true, p_result: { clips, parts: parts.length, partsOk: ok.length, timing: { ai: Math.round((Date.now() - t0) / 1000) } }, p_error: "", p_title: "" });
+    await sbRpc(auth, "yt_finish", { p_id: st.job, p_ok: true, p_result: { clips, parts: parts.length, partsOk: st.okN, timing: { ai: Math.round((Date.now() - t0) / 1000) } }, p_error: "", p_title: "" });
   } catch (e) {
-    await sbRpc(auth, "yt_finish", { p_id: id, p_ok: false, p_result: null, p_error: String((e as Error)?.message || e).slice(0, 300), p_title: "" }).catch(() => {});
+    await sbRpc(auth, "yt_finish", { p_id: st.job, p_ok: false, p_result: null, p_error: String((e as Error)?.message || e).slice(0, 300), p_title: "" }).catch(() => {});
   } finally {
-    if (fileName) await deleteFile(fileName).catch(() => {});
+    if (!handed && st.fileName) await deleteFile(st.fileName).catch(() => {});
   }
 }
 
@@ -884,6 +933,8 @@ export function rankTags(tags: string[], real: string[], game: string, main = ""
 
 // the background job must end before the server stops it (about 150 s), so the check only runs when there is time
 const JOB_LIMIT_MS = 135000, CHECK_MIN_MS = 25000;
+// analysis looks at most ~900 pictures (a 1 h video: one every 4 s); over 25 min the double-check is skipped to stay in time
+export const ANALYZE_FRAMES = 900, LONG_CHECK_SEC = 1500;
 async function runJob(auth: string, id: string, part: Record<string, unknown>, mkt: Promise<{ suggest: string[]; top: string[]; tags: string[] }>, mkPrompt: (m: any) => string, title: string, fileName: string, short: boolean, lang = "hinglish", chan: Chan | null = null, fast = false, truth?: Truth) {
   const t0 = Date.now();
   const sec = (a: number, b: number) => Math.max(0, Math.round((b - a) / 1000));
@@ -1116,9 +1167,18 @@ export async function handle(req: Request): Promise<Response> {
       } else return fail("Unknown source");
       if (total > PART_SEC * MAX_PARTS) return fail("For reels the video can be up to 2 hours long.");
       const jobId = await sbRpc(auth, "yt_take_quota", { p_kind: b.src, p_source: source, p_lang: lang });
-      const job = runClips(auth, jobId, part, { len, count, lang, total, title, game: gameIn(gameText), subLang }, fileName);
+      const job = runClips(auth, { job: jobId, i: 0, base: part, o: { len, count, lang, total, title, game: gameIn(gameText), subLang }, fileName, acc: [], okN: 0, err: "", ts: Date.now() });
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(job); else await job;
-      return json({ job: jobId, parts: splitParts(total).length });
+      const n = splitParts(total).length;
+      return json({ job: jobId, parts: n, runs: Math.ceil(n / PARTS_PER_RUN) });
+    }
+    // the next parts of a long video (only the server itself can start this: the message is signed)
+    if (a === "clipsNext") {
+      const st = await readState(await req.json().catch(() => null));
+      if (!st) return fail("Not allowed", 403);
+      const job = runClips(auth, st);
+      if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(job); else await job;
+      return json({ ok: true });
     }
 
     if (a === "analyze") {
@@ -1155,7 +1215,8 @@ export async function handle(req: Request): Promise<Response> {
       const mkt = market(game, title).catch(() => ({ suggest: [], top: [], tags: [] }));
       const chan = cleanChan(b.chan);
       const truth: Truth = { sec: realSec, game: gameIn(realGameText) };
-      const job = runJob(auth, jobId, part, mkt, (m) => buildPrompt({ ...po, market: m, chan }), title, fileName, short, lang, chan, b.mode === "fast", truth);
+      part = withFps(part, realSec, ANALYZE_FRAMES);
+      const job = runJob(auth, jobId, part, mkt, (m) => buildPrompt({ ...po, market: m, chan }), title, fileName, short, lang, chan, b.mode === "fast" || realSec > LONG_CHECK_SEC, truth);
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(job); else await job;
       return json({ job: jobId, title, source });
     }

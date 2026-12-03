@@ -171,9 +171,9 @@ async function findClips(src, S, durSec) {
   let job;
   if (src.url) job = await fn('clips', { src: 'url', url: src.url, ...base });
   else job = await fn('clips', { src: 'file', uri: src.info.uri, name: src.info.name, mime: src.info.mime, fname: src.fname, ...base });
-  const t0 = Date.now();
+  const t0 = Date.now(), lim = 240000 + Math.max(0, (job.runs || 1) - 1) * 150000;   // long videos: several server runs
   let row = null;
-  while (Date.now() - t0 < 240000) {
+  while (Date.now() - t0 < lim) {
     process.stdout.write(`\r🤖 AI is watching and picking the best moments… ${Math.round((Date.now() - t0) / 1000)}s   `);
     await sleep(3500);
     const q = await rest(`yt_jobs?select=id,status,error&id=eq.${encodeURIComponent(job.job)}`);

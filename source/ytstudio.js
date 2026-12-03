@@ -143,7 +143,7 @@ async function ytGo(){if(YT.busy)return;if(!ytAllowed())return;
     if(YT.src==='url'){ytStage(t('ytS_send'),0.05);job=await ytCall('analyze',Object.assign({src:'url',url:YT.url},base))}
     else{var f=YT.file,info=await ytUploadFile(f);
       ytStage(t('ytS_send'),0.72);job=await ytCall('analyze',Object.assign({src:'file',uri:info.uri,name:info.name,mime:info.mime||f.type,fname:f.name},base))}
-    var data=await ytWaitJob(job.job);
+    var data=await ytWaitJob(job.job,job.runs);
     ytUseResult(data,{title:job.title});YT.busy='';YT.prog=0;YT.left=null;render();toast('✨ '+t('ytDone'));
     setTimeout(function(){var c=document.querySelector('.ytv .card:nth-of-type(3)');if(c)c.scrollIntoView({behavior:'smooth',block:'start'})},80);
   }catch(e){YT.busy='';YT.prog=0;YT.left=null;render();toast('⚠ '+(e.message||e))}}
@@ -215,9 +215,10 @@ async function ytUpWait(info){if(!info||!info.uri)throw new Error(t('ytUpFail'))
   return info}
 
 /* wait for a server job, take its answer once (the server row is deleted at the same time) */
-async function ytWaitJob(jobId){
-  var tAi=Date.now(),row=null;
-  while(Date.now()-tAi<200000){var sec=Math.round((Date.now()-tAi)/1000);ytStage(t('ytS_ai')+' '+sec+'s',Math.min(0.97,0.75+sec/240));await ytSleep(3500);
+/* long videos are watched in several server runs (~2.5 min each): wait for all of them */
+async function ytWaitJob(jobId,runs){
+  runs=Math.max(1,Math.min(6,+runs||1));var tAi=Date.now(),row=null,lim=200000+(runs-1)*150000;
+  while(Date.now()-tAi<lim){var sec=Math.round((Date.now()-tAi)/1000);ytStage(t('ytS_ai')+' '+sec+'s'+(runs>1?' · '+t('ytLongWait').replace('{m}',Math.ceil(lim/60000)):''),Math.min(0.97,0.75+0.22*sec*1000/lim));await ytSleep(3500);
     var q=await sb.from('yt_jobs').select('id,status,error').eq('id',jobId);row=(q.data||[])[0];if(row&&row.status!=='working')break}
   if(!row||row.status==='working'){sb.rpc('yt_drop',{p_id:jobId}).then(function(){},function(){});throw new Error(t('ytTimeout'))}
   if(row.status==='error'){sb.rpc('yt_drop',{p_id:jobId}).then(function(){},function(){});throw new Error(row.error||'AI error')}
@@ -613,7 +614,7 @@ async function ytRlGo(){if(YT.busy)return;if(!ytAllowed())return;ytAskNotify();v
   try{var job;
     if(src==='url'){ytStage(t('ytS_send'),0.05);job=await ytCall('clips',Object.assign({src:'url',url:R.url},base))}
     else{var f=R.file,info=await ytUploadFile(f);ytStage(t('ytS_send'),0.72);job=await ytCall('clips',Object.assign({src:'file',uri:info.uri,name:info.name,mime:info.mime||f.type,fname:f.name},base))}
-    var data=await ytWaitJob(job.job);
+    var data=await ytWaitJob(job.job,job.runs);
     R.clips=(data.clips||[]).filter(function(c){return c&&c.e>c.s});R._new=1;
     if(src==='url')await ytRlCaptions(R);
     YT.busy='';YT.prog=0;YT.left=null;render();toast('✨ '+t('ytRlDone').replace('{n}',R.clips.length));ytNotify('JIT Reels ✨',t('ytRlDone').replace('{n}',R.clips.length));
