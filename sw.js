@@ -1,6 +1,6 @@
 // ArenaBoard service worker — makes the app installable and opens fast / offline.
 // Live data (Supabase) is never cached here.
-const CACHE = 'arenaboard-v52';
+const CACHE = 'arenaboard-v53';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
 
@@ -16,6 +16,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   // App page: always try the network first so updates show up, fall back to the saved copy.
   if (req.mode === 'navigate') {
+    // other pages (about, privacy, terms) load normally and are never saved as the app
+    if (/\.html$/.test(new URL(req.url).pathname) && !/\/index\.html$/.test(new URL(req.url).pathname)) return;
     e.respondWith(fetch(req).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)); return res; })
       .catch(() => caches.match('./index.html').then((r) => r || caches.match('./'))));
     return;

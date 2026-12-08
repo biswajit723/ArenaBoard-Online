@@ -764,7 +764,7 @@ function vHome(){
    (S.ann.length?'<h2>📣 '+t('announcements')+'</h2><div class="card">'+S.ann.slice().reverse().slice(0,3).map(function(a){return '<div class="lr"><div class="grow small">'+esc(a.text)+'<div class="tiny muted">'+fmtTime(a.ts)+'</div></div></div>'}).join('')+'</div>':'')+
    (rec.length?'<h2>⚡ '+t('upcoming')+'</h2>'+rec.map(matchCard).join(''):'')+
    communityCard()+
-   '<div class="card small muted">🛡 '+t('noFee')+'</div></div>';
+   '<div class="card small muted">🛡 '+t('noFee')+'</div><p class="tiny muted" style="text-align:center"><a href="about.html">About</a> · <a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms</a></p></div>';
 }
 function safeUrl(u){u=String(u||'').trim();return /^https?:\/\//i.test(u)?u:''}
 function ytId(u){u=String(u||'');var m=u.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/)([A-Za-z0-9_-]{11})/);return m?m[1]:''}
@@ -823,7 +823,7 @@ function vGate(){
      (deferredInstall&&!isStandalone()?'<button class="btn sec" data-a="installApp">📲 '+t('installApp')+'</button>':'')+
      '<div class="card st"><h3>🎬 '+t('creatorT')+'</h3><p class="tiny muted">'+t('creatorH')+'</p>'+oauthBtn()+
       '<button class="btn sec" data-a="authMode" data-m="in">📧 '+t('emailLoginB')+'</button></div>'+
-     '<div class="card small muted">🛡 '+t('noFee')+'</div></div>';
+     '<div class="card small muted">🛡 '+t('noFee')+'</div><p class="tiny muted" style="text-align:center"><a href="about.html">About</a> · <a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms</a></p></div>';
   }
   var up=authMode==='up';
   return '<div class="stack" style="padding-top:6vh"><img src="icons/icon-192.png" alt="" style="width:84px;height:84px;border-radius:50%;display:block;box-shadow:0 0 24px rgba(255,40,40,.35)"><h1>'+esc(S.settings.lang==='en'?'Welcome to '+brandName():brandName()+'-এ স্বাগতম')+'</h1><p class="muted">'+t('welcomeSub')+'</p><div class="seg">'+langSeg()+'</div>'+
@@ -833,7 +833,7 @@ function vGate(){
    '<p class="tiny muted">🎬 '+t('creatorH')+'</p>'+
    '<button class="btn sec sm" data-a="authToggle">'+(up?t('haveAcc')+' '+t('signIn'):t('noAcc')+' '+t('signUp'))+'</button></div>'+
    '<button class="btn sec sm" data-a="authMode" data-m="pin" style="align-self:center">'+t('backPlayer')+'</button>'+
-   '<div class="card small muted">🛡 '+t('noFee')+'</div></div>';
+   '<div class="card small muted">🛡 '+t('noFee')+'</div><p class="tiny muted" style="text-align:center"><a href="about.html">About</a> · <a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms</a></p></div>';
 }
 var authMode=(function(){try{return JSON.parse(localStorage.getItem('arenaboard.prefs')||'{}').ref?'pinNew':'pin'}catch(e){return 'pin'}})();
 var PDOM='@players.arenaboard.app';

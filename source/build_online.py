@@ -1466,6 +1466,7 @@ rep_e("""   '<button class="btn" data-a="'+(up?'signUp':'signIn')+'">'+(up?t('si
    '<p class="tiny muted">🎬 '+t('creatorH')+'</p>'+""")
 rep_e("adminLogin:['Admin login (email)','অ্যাডমিন লগইন (ইমেইল)'],","adminLogin:['Email login','ইমেইল লগইন'],")
 rep_e("'UID '+p.uid","(p.uid?'UID '+p.uid:'')")
+rep_e("'<div class=\"card small muted\">🛡 '+t('noFee')+'</div></div>';","'<div class=\"card small muted\">🛡 '+t('noFee')+'</div><p class=\"tiny muted\" style=\"text-align:center\"><a href=\"about.html\">About</a> · <a href=\"privacy.html\">Privacy Policy</a> · <a href=\"terms.html\">Terms</a></p></div>';",3)
 # actions
 rep_e("  case 'signIn':case 'signUp':{","""  case 'googleLogin':sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname,queryParams:{prompt:'select_account'}}}).then(function(r){if(r&&r.error)toast('⚠ '+niceErr(r.error))}).catch(function(e){toast('⚠ '+niceErr(e))});return;
   case 'forgotPass':{var fe=val('au_email');if(!/^\\S+@\\S+\\.\\S+$/.test(fe)){toast('⚠ '+t('email'));return}
