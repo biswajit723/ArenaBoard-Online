@@ -47,7 +47,7 @@ def handle(op):
         return {'data': out, 'error': err and {'message': err}}
     t = op.get('table')
     if kind == 'select':
-        where = (' where ' + ' and '.join('%s = %s' % (ident(k), dq(v)) for k, v in op['eq'])) if op.get('eq') else ''
+        where = (' where ' + ' and '.join((('%s in (%s)' % (ident(k), ','.join(dq(x) for x in v) or 'null')) if isinstance(v, list) else '%s = %s' % (ident(k), dq(v))) for k, v in op['eq'])) if op.get('eq') else ''
         sel = ','.join(ident(c.strip()) for c in op['cols'].split(',')) if op.get('cols') else '*'
         sql = "select coalesce(json_agg(x),'[]') from (select %s from public.%s%s offset %d limit %d) x;" % (sel, ident(t), where, op.get('from', 0), op.get('to', 999) - op.get('from', 0) + 1)
         out, err = run_sql(u, sql)
@@ -68,13 +68,13 @@ def handle(op):
     if kind == 'update':
         cols = sorted(op['values'])
         cl = ','.join(ident(c) for c in cols)
-        where = ' and '.join('%s = %s' % (ident(k), dq(v)) for k, v in op['eq'])
+        where = ' and '.join((('%s in (%s)' % (ident(k), ','.join(dq(x) for x in v) or 'null')) if isinstance(v, list) else '%s = %s' % (ident(k), dq(v))) for k, v in op['eq'])
         sql = "update public.%s set (%s) = (select %s from json_populate_record(null::public.%s, %s::json)) where %s;" % (ident(t), cl, cl, ident(t), dq(json.dumps(op['values'])), where)
         if len(cols) == 1: sql = sql.replace('set (%s) = (select %s' % (cl, cl), 'set %s = (select %s' % (cl, cl))
         out, err = run_sql(u, sql)
         return {'data': None, 'error': err and {'message': err}}
     if kind == 'delete':
-        where = ' and '.join('%s = %s' % (ident(k), dq(v)) for k, v in op['eq'])
+        where = ' and '.join((('%s in (%s)' % (ident(k), ','.join(dq(x) for x in v) or 'null')) if isinstance(v, list) else '%s = %s' % (ident(k), dq(v))) for k, v in op['eq'])
         out, err = run_sql(u, "delete from public.%s where %s;" % (ident(t), where))
         return {'data': None, 'error': err and {'message': err}}
     if kind == 'rpc':

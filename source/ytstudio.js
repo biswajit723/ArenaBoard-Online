@@ -107,7 +107,7 @@ function ytUseResult(res,meta){res=Object.assign({},res);res.titles=(res.titles|
   var d=ytAddLinks(res.description||'',res.hashtags||[]);YT.desc=d;YT.tags=(res.tags||[]).join(', ');
   var th=(res.thumbnail||[])[0];if(th){YT.th.text=th.text;YT.th.sub=th.sub||''}YT.frames=[];YT.aiN=0;ytSave()}
 
-function ytAdm(k,d){return YT.adm[k]!=null?YT.adm[k]:cfg({who:'ytWho',n:'ytDaily',tn:'ytThumbDaily',cid:'ytClientId',aud:'ytAudited',colab:'ytColabUrl',mid:'metaAppId',mcf:'metaConfigId'}[k],d)}
+function ytAdm(k,d){return YT.adm[k]!=null?YT.adm[k]:cfg({who:'ytWho',n:'ytDaily',tn:'ytThumbDaily',cid:'ytClientId',aud:'ytAudited',colab:'ytColabUrl',mid:'metaAppId',mcf:'metaConfigId',open:'ytOpen'}[k],d)}
 function ytAdminCard(){var w=ytAdm('who','all');
   return '<details class="card" data-yd="adm"'+(YT.dOpen.adm?' open':'')+'><summary class="b">⚙ '+t('ytAdmin')+'</summary><div class="st" style="margin-top:10px">'+
    '<label class="f">'+t('ytWho')+'<select id="yta_who" data-yi="adm.who">'+['all','verified','admin'].map(function(x){return '<option value="'+x+'"'+(w===x?' selected':'')+'>'+t('ytWho_'+x)+'</option>'}).join('')+'</select></label>'+
@@ -117,7 +117,34 @@ function ytAdminCard(){var w=ytAdm('who','all');
    '<label class="f">'+t('ytMetaCfgL')+'<input id="yta_mcf" data-yi="adm.mcf" inputmode="numeric" value="'+esc(ytAdm('mcf',''))+'" placeholder="987654321098765"></label><div class="tiny muted">'+t('ytMetaDev')+'</div>'+
    '<label class="f">'+t('ytColabL')+'<input id="yta_colab" data-yi="adm.colab" value="'+esc(ytAdm('colab',''))+'" placeholder="'+esc(YT_COLAB_DEFAULT)+'"></label>'+
    '<label class="row small b"><input type="checkbox" id="yta_aud" data-yc="adm.aud" style="width:auto"'+(ytAdm('aud',false)===true?' checked':'')+'> '+t('ytAudited')+'</label>'+
+   '<label class="row small b"><input type="checkbox" id="yta_open" data-yc="adm.open" style="width:auto"'+(ytAdm('open',false)===true?' checked':'')+'> '+t('ytOpenL')+'</label>'+ytAccessAdmin()+
    '<div class="tiny muted">'+t('ytAdminNote')+'</div><button class="btn sec sm" data-a="ytAdminSave">💾 '+t('save')+'</button></div></details>'}
+
+/* ---------- YouTube connect access (Google app still in "Testing": only Gmail addresses added as test users can connect) ---------- */
+function ytAccOpen(){return cfg('ytOpen',false)===true}
+function ytAccLoad(){if(YT.acc&&YT.acc.loading)return;YT.acc={loading:1};
+  sb.from('yt_access').select('*').eq('user_id',SESSION.user.id).then(function(r){YT.acc={row:(r.data||[])[0]||null};render()}).catch(function(){YT.acc={row:null}})}
+function ytAccessCard(){if(canAdminP()||ytAccOpen()||!SESSION)return '';if(!YT.acc){ytAccLoad();return ''}if(YT.acc.loading)return '';
+  var r=YT.acc.row,em=String((SESSION.user&&SESSION.user.email)||'');if(/@players\.arenaboard\.app$/i.test(em))em='';
+  if(r&&r.status==='added'&&!YT.acc.edit)return '<div class="card st yt-acc"><b>✅ '+t('accAdded')+'</b><div class="tiny muted">'+esc(r.email)+' · '+t('accAddedH')+'</div><button class="btn sm sec" data-a="ytAccEdit">✏ '+t('accChange')+'</button></div>';
+  if(r&&!YT.acc.edit)return '<div class="card st yt-acc"><b>⏳ '+t('accWait')+'</b><div class="tiny muted">'+esc(r.email)+' · '+t('accWaitH')+'</div><button class="btn sm sec" data-a="ytAccEdit">✏ '+t('accChange')+'</button></div>';
+  return '<div class="card st yt-acc"><h3>🔓 '+t('accT')+'</h3><p class="small muted">'+t('accH')+'</p>'+
+   '<label class="f">Gmail<input id="yt_acc_em" type="email" autocomplete="email" maxlength="120" value="'+esc((r&&r.email)||em)+'" placeholder="you@gmail.com"></label>'+
+   '<button class="btn" data-a="ytAccAsk">📨 '+t('accAsk')+'</button></div>'}
+function ytAccAsk(){var el=document.getElementById('yt_acc_em'),em=String(el&&el.value||'').trim().toLowerCase();
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){toast('⚠ '+t('accBad'));return}
+  sb.from('yt_access').upsert({user_id:SESSION.user.id,email:em},{onConflict:'user_id'}).then(function(r){if(r.error){toast('⚠ '+niceErr(r.error));return}
+    YT.acc=null;toast('📨 '+t('accSent'));render()}).catch(function(e){toast('⚠ '+niceErr(e))})}
+/* admin: the list to paste into Google Cloud → Audience → Test users */
+function ytAccessAdmin(){if(!YT.accAll){if(!YT._accL){YT._accL=1;sb.from('yt_access').select('*').order('created_at',{ascending:true}).then(function(r){YT._accL=0;YT.accAll=r.data||[];render()}).catch(function(){YT._accL=0})}return ''}
+  var pend=YT.accAll.filter(function(x){return x.status==='pending'}),added=YT.accAll.filter(function(x){return x.status==='added'}).length;
+  return '<div class="yt-accadm"><b class="small">🔓 '+t('accAdmT')+'</b><div class="tiny muted">'+t('accAdmH').replace('{p}',pend.length).replace('{a}',added)+'</div>'+
+   (pend.length?'<textarea id="yt_acc_list" rows="3" readonly>'+esc(pend.map(function(x){return x.email}).join(', '))+'</textarea>'+
+     '<div class="row"><button class="btn sm" data-a="ytAccCopy">📋 '+t('accCopy')+'</button><a class="btn sm sec" href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener">↗ Google</a><button class="btn sm sec" data-a="ytAccMark">✅ '+t('accMark')+'</button></div>':'<div class="tiny muted">'+t('accNone')+'</div>')+'</div>'}
+function ytAccCopy(){var el=document.getElementById('yt_acc_list');if(!el)return;var v=el.value;
+  try{navigator.clipboard.writeText(v).then(function(){toast('📋 '+t('accCopied'))},function(){el.select();toast(v)})}catch(e){el.select()}}
+function ytAccMark(){var ids=(YT.accAll||[]).filter(function(x){return x.status==='pending'}).map(function(x){return x.user_id});if(!ids.length)return;
+  sb.from('yt_access').update({status:'added'}).in('user_id',ids).then(function(r){if(r.error){toast('⚠ '+niceErr(r.error));return}YT.accAll=null;toast('✅ '+t('accMarked').replace('{n}',ids.length));render()})}
 
 /* ---------- talking to the Edge Function ---------- */
 async function ytCall(a,body,headers){
@@ -237,7 +264,7 @@ function vYtPub(){var p=YT.pub,cid=cfg('ytClientId',''),has=!!YT.res,aud=cfg('yt
    '<div class="row"><button class="btn sm sec" data-go="yt_an">✏ '+t('ytEdit')+'</button></div></div>';
   if(!cid)return out+'<div class="card st"><h3>🔌 '+t('ytConnect')+'</h3><p class="small muted">'+t(canAdminP()?'ytNoCidA':'ytNoCid')+'</p></div>';
   if(!ytTokOk()){if(YT.acct&&YT.acct.email)return out+'<div class="card st"><div class="row">'+(YT.acct.img?'<img src="'+esc(YT.acct.img)+'" alt="" style="width:40px;height:40px;border-radius:50%">':'')+'<div class="grow"><b>'+esc(YT.acct.title||'YouTube')+'</b><div class="tiny muted">'+esc(YT.acct.email)+'</div></div><button class="btn sm sec" data-a="ytDisc">'+t('ytDisc')+'</button></div><div class="tiny muted">'+t('ytRemembered')+'</div><button class="btn block" data-a="ytConnect" style="background:#FF0033">▶ '+t('ytContinue')+'</button></div>';
-    return out+'<div class="card st"><h3>🔌 '+t('ytConnect')+'</h3><p class="small muted">'+t('ytConnectH')+'</p><button class="btn" data-a="ytConnect" style="background:#FF0033">▶ '+t('ytConnectB')+'</button></div>'}
+    return out+'<div class="card st"><h3>🔌 '+t('ytConnect')+'</h3><p class="small muted">'+t('ytConnectH')+'</p><button class="btn" data-a="ytConnect" style="background:#FF0033">▶ '+t('ytConnectB')+'</button></div>'+ytAccessCard()}
   /* (re)load the channel's video list whenever it is empty: after an upload it is cleared so the new video shows */
   if(YT.uploads==null&&!YT._chLoading){YT._chLoading=1;setTimeout(function(){ytLoadChannel().then(function(){YT._chLoading=0})},0)}
   out+='<div class="card st"><div class="row">'+(YT.ch&&YT.ch.img?'<img src="'+esc(YT.ch.img)+'" alt="" style="width:36px;height:36px;border-radius:50%">':'')+'<div class="grow"><b>'+esc(YT.ch?YT.ch.title:'YouTube')+'</b><div class="tiny muted">'+esc((YT.acct&&YT.acct.email)||t('ytConnected'))+'</div></div><button class="btn sm sec" data-a="ytDisc">'+t('ytDisc')+'</button></div>'+
@@ -267,7 +294,7 @@ function ytAcctCard(){if(!cfg('ytClientId',''))return '';
   if(ytTokOk()){var em=(YT.acct&&YT.acct.email)||'',ti=(YT.ch&&YT.ch.title)||(YT.acct&&YT.acct.title)||'YouTube',im=(YT.ch&&YT.ch.img)||(YT.acct&&YT.acct.img)||'';
     return '<div class="card st"><div class="row">'+(im?'<img src="'+esc(im)+'" alt="" style="width:40px;height:40px;border-radius:50%">':'')+'<div class="grow"><b>'+esc(ti)+'</b><div class="tiny muted">✅ '+esc(em||t('ytConnected'))+'</div></div><button class="btn sm sec" data-a="ytDisc">'+t('ytDisc')+'</button></div></div>'}
   if(YT.acct&&YT.acct.email)return '<div class="card st"><div class="row">'+(YT.acct.img?'<img src="'+esc(YT.acct.img)+'" alt="" style="width:40px;height:40px;border-radius:50%">':'')+'<div class="grow"><b>'+esc(YT.acct.title||'YouTube')+'</b><div class="tiny muted">'+esc(YT.acct.email)+'</div></div><button class="btn sm sec" data-a="ytDisc">'+t('ytDisc')+'</button></div><div class="tiny muted">'+t('ytRemembered')+'</div><button class="btn block" data-a="ytConnect" style="background:#FF0033">▶ '+t('ytContinue')+'</button></div>';
-  return '<div class="card st"><h3>🔌 '+t('ytConnect')+'</h3><p class="small muted">'+t('ytConnectH')+'</p><button class="btn" data-a="ytConnect" style="background:#FF0033">▶ '+t('ytConnectB')+'</button></div>'}
+  return '<div class="card st"><h3>🔌 '+t('ytConnect')+'</h3><p class="small muted">'+t('ytConnectH')+'</p><button class="btn" data-a="ytConnect" style="background:#FF0033">▶ '+t('ytConnectB')+'</button></div>'+ytAccessCard()}
 function ytPubBusy(){return YT.busy?'<div class="ytbusy"><div class="small b" id="yt_stage">'+esc(YT.busy)+'</div><div class="bar"><i id="yt_bar" style="width:'+Math.round(YT.prog*100)+'%"></i></div></div>':''}
 
 var GIS_CLIENT=null,GIS_NEXT=null;

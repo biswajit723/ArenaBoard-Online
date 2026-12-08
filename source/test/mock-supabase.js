@@ -15,7 +15,7 @@
         upsert:function(rows,o){op.kind='upsert';op.rows=rows;o=o||{};op.onConflict=o.onConflict;op.ignoreDuplicates=o.ignoreDuplicates;return b},
         update:function(v){op.kind='update';op.values=v;return b},
         delete:function(){op.kind='delete';return b},
-        eq:function(c,v){op.eq.push([c,v]);return b},
+        eq:function(c,v){op.eq.push([c,v]);return b},in:function(c,v){op.eq.push([c,v.slice()]);return b},
         order:function(){return b},limit:function(){return b},
         then:function(res,rej){op.user=uidOf();window.__mockCalls=(window.__mockCalls||0)+1;window.__mockPending=(window.__mockPending||0)+1;return api(op).then(function(r){window.__mockPending--;return {data:r.data,error:r.error||null}},function(e){window.__mockPending--;throw e}).then(res,rej)}
       };
