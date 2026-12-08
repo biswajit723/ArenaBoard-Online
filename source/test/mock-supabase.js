@@ -28,6 +28,9 @@
         signInWithPassword:function(c){return api({kind:'signin',email:c.email,password:c.password}).then(function(r){if(r.error)return {data:{},error:r.error};var s={user:r.data.user};setSession(s);return {data:{session:s},error:null}})},
         updateUser:function(c){return api({kind:'updatepw',password:c.password,user:uidOf()}).then(function(){return {data:{},error:null}})},
         signOut:function(){setSession(null);return Promise.resolve({error:null})},
+        signInWithOAuth:function(c){window.__oauth=c;return Promise.resolve({data:{url:'https://accounts.google.com/x'},error:null})},
+        exchangeCodeForSession:function(c){window.__exch=c;return Promise.resolve({data:{},error:{message:'no code verifier'}})},
+        resetPasswordForEmail:function(e,o){window.__reset={email:e,opt:o};return Promise.resolve({data:{},error:null})},
         onAuthStateChange:function(f){listeners.push(f);return {data:{subscription:{unsubscribe:function(){}}}}}
       },
       from:builder,

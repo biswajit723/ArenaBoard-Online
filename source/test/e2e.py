@@ -16,6 +16,7 @@ async def ctxpage(b,errs,tag):
     await ctx.route('https://graph.facebook.com/**',graph_api)
     await ctx.route('https://generativelanguage.googleapis.com/upload/**',gem_upload)
     await ctx.route('https://youtubeanalytics.googleapis.com/**',analytics_api)
+    await ctx.route('**/auth/v1/settings',lambda r: r.fulfill(status=200,headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},content_type='application/json',body='{"external":{"google":true,"email":true},"mailer_autoconfirm":true}'))
     await ctx.route('https://openidconnect.googleapis.com/**',lambda r: r.fulfill(status=200,headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},content_type='application/json',body='{"email":"tester@gmail.com"}'))
     pg=await ctx.new_page(); pg.on('pageerror',lambda e:errs.append(tag+': '+str(e)))
     pg.on('console',lambda m: m.type=='error' and 'net::' not in m.text and errs.append(tag+' console: '+m.text))
@@ -545,6 +546,21 @@ async def main():
     adminsql("update public.app_settings set config=config||'{\"socialAuto\":false,\"ig\":\"https://instagram.com/jitislive\",\"wa\":\"https://chat.whatsapp.com/abc\",\"yt\":\"https://youtube.com/@jit\"}' where id=1;")
     H1=await newuser(b,'h1@x.com','HostHero','7100000071',errs)
     P1=await newuser(b,'p1@x.com','LoneWolf','7200000072',errs)
+    # creators: Google / email login without a Free Fire UID (YouTube Studio only)
+    CR=await ctxpage(b,errs,'creator'); await CR.wait_for_selector('[data-a=googleLogin]',timeout=10000)
+    print('login screen: creator card + Google button:', await CR.locator('text=YouTube creator').count()>0, await CR.locator('[data-a=googleLogin]').count()==1)
+    await CR.click('[data-a=googleLogin]'); await CR.wait_for_timeout(300); print('google login asked:', await CR.evaluate("JSON.stringify([window.__oauth.provider,window.__oauth.options.redirectTo])"))
+    await CR.click('[data-m=in]'); await CR.fill('#au_email','creator@gmail.com'); await CR.click('[data-a=forgotPass]'); await CR.wait_for_timeout(300)
+    print('forgot password:', await CR.evaluate("JSON.stringify(window.__reset)"))
+    await CR.click('[data-a=authToggle]'); await CR.fill('#au_email','creator@gmail.com'); await CR.fill('#au_pass','secret123'); await CR.click('[data-a=signUp]')
+    await CR.wait_for_selector('#pf_ign'); print('UID is optional here:', 'Leave the Free Fire UID empty' in await CR.inner_text('body'))
+    await CR.fill('#pf_ign','Riya Creator'); await CR.click('[data-a=saveProfile]'); await CR.wait_for_timeout(1500)
+    print('creator saved, no UID:', q1("select coalesce(game_uid,'NULL') from public.profiles where ign='Riya Creator';"), '| opens YouTube Studio:', await CR.evaluate("location.hash"), await CR.locator('.tabs [data-go=yt_reel]').count()>0)
+    adminsql("insert into public.matches(id,title,mode,start_at,slots) values ('9c9c9c9c-0000-4000-8000-000000000001','Creator test','solo',now()+interval '2 days',50) on conflict do nothing;"); mid='9c9c9c9c-0000-4000-8000-000000000001'
+    print('creator cannot join a match (database):', await sbq(CR,"return (await sb.rpc('join_match',{p_match:'"+str(mid)+"'})).error?.message||'joined'") if mid else 'no match')
+    await CR.goto('http://127.0.0.1:8765/#profile'); await CR.wait_for_selector('[data-a=createTeam]',timeout=15000); await CR.click('[data-a=createTeam]'); print('team needs UID:', await toast(CR))
+    adminsql("delete from public.matches where id='9c9c9c9c-0000-4000-8000-000000000001';")
+    await CR.close()
     # host application
     await nav(H1,'[data-go=profile]'); await H1.click('[data-a=hostApply]'); await H1.wait_for_selector('#ha_ig')
     await H1.click('[data-a=hostSubmit]'); print('host apply w/o steps:', await toast(H1))
@@ -800,6 +816,12 @@ async def main():
         except Exception: print('DBG upload card try', _try, (await P1.inner_text('.ytv'))[-300:].replace('\n',' | '))
     await P1.wait_for_selector('[data-a=ytUpload]')
     await P1.click('[data-a=ytUpload]'); print('upload:', await toast(P1))
+    # after an upload the video list is cleared: going back to "update my video" must load it again (was stuck on ⏳)
+    await P1.wait_for_timeout(800); await P1.click('[data-a=ytMode][data-v=update]')
+    try: await P1.wait_for_selector('[data-a=ytPick]',timeout=15000)
+    except Exception: print('DBG pub:', (await P1.inner_text('body'))[:700].replace('\n',' | '))
+    print('video list loads again after an upload:', await P1.locator('[data-a=ytPick]').count()>0)
+    await P1.click('[data-a=ytMode][data-v=upload]')
     ins=[g for g in GREQ if 'uploadType=resumable' in g['u']][-1]; up=[g for g in GREQ if 'upload_id=ytup1' in g['u']][-1]
     print('resumable meta:', ins['json']['status']['privacyStatus'], ins['json']['snippet']['categoryId'], '| bytes sent:', up['len'], '| out:', await P1.evaluate("document.querySelector('.yt-ok a').href"))
     # nothing saved + YouTube account remembered
@@ -853,6 +875,7 @@ async def main():
     await P1.check('.rlx-up-box [data-yc="loc.on"]'); await P1.wait_for_selector('.rlx-up-box [data-a=ytLocLang]')
     GREQ.clear(); await P1.click('[data-a=ytRlUpGo][data-i="0"]'); await P1.wait_for_selector('.rlx-up-box:has-text("Uploaded to your channel")',timeout=20000)
     ins=[g for g in GREQ if 'uploadType=resumable' in g['u']][-1]; up=[g for g in GREQ if 'upload_id=ytup1' in g['u']][-1]
+    lb=await P1.evaluate("(()=>{var l=document.querySelector('.rlx-loc>label.row');if(!l)return null;var i=l.querySelector('input').getBoundingClientRect(),b=l.querySelector('b').getBoundingClientRect();return Math.round(b.left-i.right)})()"); print('language checkbox next to its text (gap px):', lb)
     yti=[g for g in GREQ if 'uploadType=resumable' in g['u'] and '/youtube/' in g['u']][-1]
     print('reel upload in more languages:', 'localizations' in yti['u'], sorted((yti['json'] or {}).get('localizations',{}).keys()), (yti['json'] or {}).get('snippet',{}).get('defaultLanguage'), '| shown:', 'Hindi' in await P1.inner_text('.rlx-up-box'))
     print('cover set as youtube thumbnail:', any('/thumbnails/set' in g['u'] and 'videoId=newvid12345' in g['u'] and g['ct']=='image/jpeg' for g in GREQ))
