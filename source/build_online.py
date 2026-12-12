@@ -1497,5 +1497,85 @@ rep_e("  case 'joinTeam':{var cur=","  case 'joinTeam':{if(me()&&!me().uid){toas
 rep_e("sb.auth.onAuthStateChange(function(evt,sess){var was=SESSION&&SESSION.user.id;SESSION=sess;if(sess&&sess.user.id!==was){pull().then(function(){render();subscribe()})",
       "sb.auth.onAuthStateChange(function(evt,sess){var was=SESSION&&SESSION.user.id;SESSION=sess;if(sess&&sess.user.id!==was){pull().then(function(){var mm=me();if(mm&&!mm.uid&&view==='home')view='yt_an';render();subscribe()})")
 
+# ===== Privacy (DPDP): age consent before using the app + delete my account =====
+def rep_p(a,b,c=1):
+    global s
+    assert s.count(a)==c,('privacy patch',a[:90],s.count(a)); s=s.replace(a,b)
+rep_p("MYPROFILE=null,NET='connecting'","MYPROFILE=null,CONSENT=undefined,NET='connecting'")
+# load my own consent with every pull (a missing table / error never blocks the app)
+rep_p("MYPROFILE=byId(S.players,SESSION.user.id);\n  S.me.pid","MYPROFILE=byId(S.players,SESSION.user.id);\n  await loadConsent();\n  S.me.pid")
+rep_p("if(NET!=='ok'||!SESSION){$('tabs').innerHTML='';$('app').innerHTML=vGate();return}",
+      "if(NET!=='ok'||!SESSION){$('tabs').innerHTML='';$('app').innerHTML=vGate();return}if(needConsent()){$('tabs').innerHTML='';$('app').innerHTML=vConsent();return}")
+# a new PIN account waits for the consent before its profile is made
+rep_p("async function createPendingProfile(){\n  if(!pendingProfile||!SESSION)return;",
+      "async function createPendingProfile(){\n  if(!pendingProfile||!SESSION)return;if(CONSENT===undefined)await loadConsent();if(CONSENT===null){NET='ok';render();return}")
+rep_p("case 'logout':pushUnsub().then(function(){return sb.auth.signOut()}).then(function(){authMode='pin';SESSION=null;MYPROFILE=null;",
+      "case 'logout':pushUnsub().then(function(){return sb.auth.signOut()}).then(function(){authMode='pin';SESSION=null;MYPROFILE=null;CONSENT=undefined;")
+rep_p("  case 'saveProfile':{","  case 'consentOk':saveConsent();return;\n  case 'delAcct':delAcctModal();return;\n  case 'delAcctGo':delAcctGo();return;\n  case 'saveProfile':{")
+rep_p("'<h3>'+t('edit')+'</h3>'+profileForm(p)+\n   settingsCommon()+'</div>';","'<h3>'+t('edit')+'</h3>'+profileForm(p)+\n   settingsCommon()+delAcctCard()+'</div>';")
+rep_p("  if(/add_uid/.test(m))return t('needUid');","""  if(/add_uid/.test(m))return t('needUid');
+  if(/need_consent/.test(m))return t('csNeed');
+  if(/del_banned/.test(m))return t('delBanned');
+  if(/del_blocked/.test(m))return t('delBlocked');
+  if(/del_last_admin/.test(m))return t('delLastAdmin');""")
+rep_p("async function createPendingProfile(){",r"""async function loadConsent(){if(!sb||!SESSION)return;try{var cq=await sb.from('consents').select('*').eq('user_id',SESSION.user.id);CONSENT=cq.error?false:((cq.data||[])[0]||null)}catch(e){CONSENT=false}}
+function needConsent(){return !!SESSION&&CONSENT===null}
+function vConsent(){var ag=(CONSENT&&CONSENT.age)||'';return '<div class="gate"><div class="card st cs-card"><h2>🛡 '+t('csT')+'</h2><p class="small muted">'+t('csH')+'</p>'+
+  '<label class="cs-opt"><input type="radio" name="cs_age" id="cs_adult" value="adult"'+(ag==='adult'?' checked':'')+'> <span><b>'+t('csAdult')+'</b></span></label>'+
+  '<label class="cs-opt"><input type="radio" name="cs_age" id="cs_parent" value="parent"'+(ag==='parent'?' checked':'')+'> <span><b>'+t('csParent')+'</b><span class="tiny muted">'+t('csParentH')+'</span></span></label>'+
+  '<label class="f">'+t('csPName')+'<input id="cs_pname" maxlength="60" autocomplete="off"></label>'+
+  '<label class="cs-opt"><input type="checkbox" id="cs_read"> <span class="small">'+t('csRead').replace('{p}','<a href="privacy.html" target="_blank" rel="noopener">'+t('csPrivacy')+'</a>').replace('{t}','<a href="terms.html" target="_blank" rel="noopener">'+t('csTerms')+'</a>')+'</span></label>'+
+  '<button class="btn" data-a="consentOk">✓ '+t('csGo')+'</button><button class="btn sec sm" data-a="logout">'+t('logout')+'</button></div></div>'}
+async function saveConsent(){var a=document.querySelector('input[name=cs_age]:checked');if(!a){toast('⚠ '+t('csPick'));return}
+  var pn=val('cs_pname');if(a.value==='parent'&&pn.length<2){toast('⚠ '+t('csPNameNeed'));return}
+  if(!$('cs_read').checked){toast('⚠ '+t('csReadNeed'));return}
+  var row={age:a.value,parent_name:a.value==='parent'?pn.slice(0,60):null,policy:'2026-12-12'};
+  var r=CONSENT?await sb.from('consents').update(row).eq('user_id',SESSION.user.id):await sb.from('consents').insert(Object.assign({user_id:SESSION.user.id},row));
+  if(r.error){toast('⚠ '+niceErr(r.error));return}
+  CONSENT=Object.assign({user_id:SESSION.user.id},row);
+  if(pendingProfile){await createPendingProfile();return}render()}
+function delAcctCard(){return '<div class="card st del-acct"><b class="small">🗑 '+t('delT')+'</b><div class="tiny muted">'+t('delH')+'</div><button class="btn sm no" data-a="delAcct">'+t('delB')+'</button></div>'}
+function delAcctModal(){modal('<h3>🗑 '+t('delT')+'</h3><p class="small">'+t('delWarn')+'</p><label class="f">'+t('delType')+'<input id="del_word" autocomplete="off" placeholder="DELETE"></label><div class="grid2"><button class="btn sec" data-a="mclose">'+t('cancel')+'</button><button class="btn no" data-a="delAcctGo">'+t('delB')+'</button></div>')}
+async function delAcctGo(){if(val('del_word').toUpperCase()!=='DELETE'){toast('⚠ '+t('delType'));return}
+  var uid=SESSION.user.id,btn=document.querySelector('[data-a=delAcctGo]');if(btn)btn.disabled=true;
+  try{var dirs=[['proofs',uid],['banners','finder/'+uid]];for(var i=0;i<dirs.length;i++){var l=await sb.storage.from(dirs[i][0]).list(dirs[i][1],{limit:100});var fs=(l&&l.data||[]).filter(function(f){return f&&f.name});if(fs.length)await sb.storage.from(dirs[i][0]).remove(fs.map(function(f){return dirs[i][1]+'/'+f.name}))}}catch(e){}
+  try{await pushUnsub()}catch(e){}
+  var r=await sb.rpc('delete_my_account');if(r.error){if(btn)btn.disabled=false;toast('⚠ '+niceErr(r.error));return}
+  try{Object.keys(localStorage).filter(function(k){return /^jit_/.test(k)}).forEach(function(k){localStorage.removeItem(k)})}catch(e){}
+  try{await sb.auth.signOut()}catch(e){}
+  closeModal();authMode='pin';SESSION=null;MYPROFILE=null;CONSENT=undefined;S=fresh();view='home';render();toast('✓ '+t('delDone'))}
+async function createPendingProfile(){""")
+rep_p("wkT:['This week','এই সপ্তাহ'],","""wkT:['This week','এই সপ্তাহ'],csT:['Before you start','শুরু করার আগে'],csH:['Indian law asks us to check your age before we keep your data. Choose one (you can change it later in Profile).','ভারতের আইন অনুযায়ী আপনার ডেটা রাখার আগে বয়স জানা দরকার। একটি বেছে নিন।'],"""
+ """csAdult:['I am 18 or older','আমার বয়স ১৮ বা তার বেশি'],csParent:['I am under 18 and my parent/guardian agrees','আমার বয়স ১৮-র কম, আমার বাবা-মা/অভিভাবক রাজি'],csParentH:['Show this screen to your parent/guardian: they agree that this app keeps your game name, UID and match results.',' এই স্ক্রিন বাবা-মা/অভিভাবককে দেখান: তাঁরা রাজি যে অ্যাপ আপনার গেম নাম, UID আর ম্যাচ রেজাল্ট রাখবে।'],"""
+ """csPName:['Parent/guardian name (only if under 18)','বাবা-মা/অভিভাবকের নাম (১৮-র কম হলে)'],csRead:['I have read the {p} and {t}','আমি {p} আর {t} পড়েছি'],csPrivacy:['Privacy Policy','প্রাইভেসি পলিসি'],csTerms:['Terms','শর্তাবলি'],csGo:['Continue','চালিয়ে যান'],"""
+ """csPick:['Choose your age group','বয়সের ঘর বেছে নিন'],csPNameNeed:['Write your parent/guardian’s name','বাবা-মা/অভিভাবকের নাম লিখুন'],csReadNeed:['Tick that you read the Privacy Policy','প্রাইভেসি পলিসি পড়েছেন টিক দিন'],csNeed:['Reload the app and accept the privacy step first.','অ্যাপ রিলোড করে আগে প্রাইভেসি ধাপ মেনে নিন।'],"""
+ """delT:['Delete my account','আমার অ্যাকাউন্ট মুছুন'],delH:['Removes your login, profile, match history, team spot, chats and requests for ever.','আপনার লগইন, প্রোফাইল, ম্যাচ হিস্ট্রি, টিম, চ্যাট সব চিরতরে মুছে যাবে।'],delB:['Delete for ever','চিরতরে মুছুন'],"""
+ """delWarn:['This cannot be undone. Your results disappear from leaderboards. YouTube/Instagram stay connected to Google/Meta: remove the app there too if you want.','এটা ফেরানো যাবে না। লিডারবোর্ড থেকে আপনার রেজাল্ট মুছে যাবে। Google/Meta-তে অ্যাপের অনুমতিও চাইলে সরিয়ে দিন।'],delType:['Type DELETE to confirm','নিশ্চিত করতে DELETE লিখুন'],delDone:['Your account was deleted','আপনার অ্যাকাউন্ট মুছে ফেলা হয়েছে'],"""
+ """delBanned:['A banned account cannot be deleted here. Email the contact on the Privacy page.','ব্যান হওয়া অ্যাকাউন্ট এখান থেকে মোছা যায় না। প্রাইভেসি পেজের ইমেইলে লিখুন।'],delBlocked:['You can delete your account after your match block ends.','ম্যাচ ব্লক শেষ হলে অ্যাকাউন্ট মুছতে পারবেন।'],delLastAdmin:['You are the only admin: make someone else admin first.','আপনি একমাত্র অ্যাডমিন: আগে অন্য কাউকে অ্যাডমিন করুন।'],""")
+rep_p(".yt-accadm{",".cs-card{max-width:520px;margin:0 auto}.cs-opt{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:12px;cursor:pointer}.cs-opt input{width:auto;margin-top:4px}.cs-opt span{display:flex;flex-direction:column;gap:2px}.del-acct{border-color:#ff335544}\n.yt-accadm{")
+
+# an older pull() that finishes late must not overwrite newer data (seen when the profile is saved right after the consent step)
+_i=s.index("async function pull(){\n  if(!sb||!SESSION)return;");_j=s.index("MYPROFILE=byId(S.players",_i)
+_body=s[_i:_j]
+_body=_body.replace("async function pull(){\n  if(!sb||!SESSION)return;","async function pull(){\n  if(!sb||!SESSION)return;var seq=++PULLSEQ;",1)
+_out='';_k=0
+while True:
+    _a=_body.find('await Promise.all(',_k)
+    if _a<0: _out+=_body[_k:]; break
+    _d=0;_e=_a+len('await Promise.all')
+    while True:
+        ch=_body[_e]
+        if ch=='(': _d+=1
+        elif ch==')':
+            _d-=1
+            if _d==0: break
+        _e+=1
+    assert _body[_e+1]==';'
+    _out+=_body[_k:_e+2]+'if(seq!==PULLSEQ)return;'; _k=_e+2
+assert _out.count('if(seq!==PULLSEQ)return;')==3
+s=s[:_i]+_out+s[_j:]
+rep_p("MYPROFILE=null,CONSENT=undefined,","MYPROFILE=null,CONSENT=undefined,PULLSEQ=0,")
+rep_p("  await loadConsent();\n  S.me.pid","  await loadConsent();if(seq!==PULLSEQ)return;\n  S.me.pid")
+
 open(OUT, 'w', encoding='utf-8').write(s)
 print('written', OUT, len(s))
